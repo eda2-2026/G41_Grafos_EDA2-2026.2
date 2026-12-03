@@ -152,7 +152,11 @@ def _draw_network(
         label = f"{node.nome}  {node.populacao}k" if node.tipo == CIDADE else node.nome
         label_color = TEXT if is_energized else (205, 215, 227)
         label_surface = fonts["label"].render(label, True, label_color)
-        if node.x > 0.78:
+        if node.tipo == CIDADE:
+            label_rect = label_surface.get_rect(
+                midbottom=(center[0], center[1] - 38)
+            )
+        elif node.x > 0.78:
             label_rect = label_surface.get_rect(midright=(center[0] - 27, center[1]))
         else:
             label_rect = label_surface.get_rect(midleft=(center[0] + 27, center[1]))
