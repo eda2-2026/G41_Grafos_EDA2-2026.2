@@ -150,12 +150,16 @@ def _draw_network(
         surface.blit(id_text, id_text.get_rect(center=center))
 
         label = f"{node.nome}  {node.populacao}k" if node.tipo == CIDADE else node.nome
-        label_color = TEXT if is_energized else MUTED
+        label_color = TEXT if is_energized else (205, 215, 227)
         label_surface = fonts["label"].render(label, True, label_color)
         if node.x > 0.78:
             label_rect = label_surface.get_rect(midright=(center[0] - 27, center[1]))
         else:
             label_rect = label_surface.get_rect(midleft=(center[0] + 27, center[1]))
+        background = (27, 38, 51) if is_energized else (20, 29, 41)
+        label_box = label_rect.inflate(12, 8)
+        pygame.draw.rect(surface, background, label_box, border_radius=6)
+        pygame.draw.rect(surface, PANEL_BORDER, label_box, width=1, border_radius=6)
         surface.blit(label_surface, label_rect)
 
 
@@ -257,7 +261,7 @@ def _draw_game_panel(
     else:
         _draw_wrapped(
             surface, fonts["small"],
-            "Clique numa subestacao para ver seus dependentes.",
+            "Clique em subestacao para ver dependentes.",
             MUTED, x, content_y, width
         )
 
@@ -284,14 +288,15 @@ def _draw_game_panel(
 
     controls_y = button_rect.bottom + 12
     controls = (
-        "Clique numa linha vermelha para reparar",
-        "ENTER  Encerrar rodada",
-        "ESPACO  Pausar / continuar BFS",
-        "N  Nova partida     ESC  Sair",
+        "Clique na linha vermelha: reparar",
+        "ENTER: encerrar rodada",
+        "ESPACO: pausar / continuar BFS",
+        "T: abrir tutorial",
+        "N: nova partida   ESC: sair",
     )
     for line in controls:
         surface.blit(fonts["tiny"].render(line, True, MUTED), (x, controls_y))
-        controls_y += 19
+        controls_y += 22
 
 
 def _point_segment_distance(point, start, end):
@@ -315,6 +320,52 @@ def _animation_state(partida):
     return energized, order
 
 
+def _draw_tutorial(surface, fonts, close_button):
+    shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+    shade.fill((5, 10, 16, 215))
+    surface.blit(shade, (0, 0))
+
+    dialog = pygame.Rect(200, 70, 840, 660)
+    pygame.draw.rect(surface, PANEL, dialog, border_radius=18)
+    pygame.draw.rect(surface, PANEL_BORDER, dialog, width=2, border_radius=18)
+
+    x = dialog.left + 38
+    title = fonts["title"].render("COMO JOGAR", True, TEXT)
+    surface.blit(title, (x, dialog.top + 24))
+    intro = fonts["small"].render(
+        "Guia rapido para operar a rede eletrica.", True, MUTED
+    )
+    surface.blit(intro, (x, dialog.top + 74))
+    pygame.draw.line(
+        surface, PANEL_BORDER, (x, dialog.top + 112),
+        (dialog.right - 38, dialog.top + 112), 1
+    )
+
+    instructions = (
+        "1. OBJETIVO: mantenha as cidades atendidas e a confianca acima de zero.",
+        "2. REPARO: clique em uma linha vermelha. O custo aparece no painel e e descontado do orcamento.",
+        "3. BFS: acompanhe a energia saindo das usinas. Use ESPACO para pausar ou continuar a animacao.",
+        "4. ANALISE: clique em um no para ver quais pontos dependem dele.",
+        "5. RODADA: pressione ENTER ou clique em ENCERRAR RODADA. A tempestade pode derrubar novas linhas.",
+        "6. PARTIDA: marque pontos mantendo cidades acesas. A partida acaba quando a confianca zera.",
+    )
+    item_y = dialog.top + 130
+    item_height = 64
+    for instruction in instructions:
+        item = pygame.Rect(x, item_y, dialog.width - 76, item_height)
+        pygame.draw.rect(surface, (31, 43, 58), item, border_radius=8)
+        _draw_wrapped(
+            surface, fonts["small"], instruction, TEXT,
+            item.left + 14, item.top + 8, item.width - 28, max_lines=2
+        )
+        item_y += item_height + 8
+
+    pygame.draw.rect(surface, (43, 130, 102), close_button, border_radius=9)
+    pygame.draw.rect(surface, (91, 190, 151), close_button, width=1, border_radius=9)
+    close_text = fonts["body"].render("FECHAR  [T]", True, TEXT)
+    surface.blit(close_text, close_text.get_rect(center=close_button.center))
+
+
 def _new_game(rng):
     return Partida(semente=rng.randrange(0, 2**32))
 
@@ -325,12 +376,12 @@ def main():
     pygame.display.set_caption("Blackout - Rede Eletrica em Crise")
     clock = pygame.time.Clock()
     fonts = {
-        "title": pygame.font.Font(None, 42),
-        "section": pygame.font.Font(None, 25),
-        "body": pygame.font.Font(None, 23),
-        "label": pygame.font.Font(None, 19),
-        "small": pygame.font.Font(None, 18),
-        "tiny": pygame.font.Font(None, 16),
+        "title": pygame.font.Font(None, 48),
+        "section": pygame.font.Font(None, 29),
+        "body": pygame.font.Font(None, 26),
+        "label": pygame.font.Font(None, 22),
+        "small": pygame.font.Font(None, 21),
+        "tiny": pygame.font.Font(None, 19),
     }
 
     rng = random.Random()
@@ -350,6 +401,8 @@ def main():
     map_area = pygame.Rect(28, 112, 840, 650)
     panel_area = pygame.Rect(888, 112, 324, 650)
     button_rect = pygame.Rect(panel_area.left + 24, panel_area.top + 436, panel_area.width - 48, 44)
+    tutorial_button_rect = pygame.Rect(WIDTH - 190, 25, 160, 42)
+    tutorial_close_rect = pygame.Rect(820, 666, 180, 42)
 
     def reset_animation():
         nonlocal energized, order, step, current, elapsed, paused
@@ -397,7 +450,10 @@ def main():
         notice_until = pygame.time.get_ticks() + 3500
 
     def handle_click(position):
-        nonlocal selected_vertex, selected_line, notice, notice_until
+        nonlocal selected_vertex, selected_line, notice, notice_until, show_tutorial
+        if tutorial_button_rect.collidepoint(position):
+            show_tutorial = True
+            return
         if button_rect.collidepoint(position):
             if partida.fim:
                 start_new_game()
@@ -433,14 +489,30 @@ def main():
             notice = f"Selecionado: {node_name}."
             notice_until = pygame.time.get_ticks() + 2500
 
+    show_tutorial = False
     while running:
         elapsed_frame = clock.tick(FPS)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+                continue
+            if show_tutorial:
+                if event.type == pygame.KEYDOWN and event.key in (
+                    pygame.K_ESCAPE, pygame.K_t
+                ):
+                    show_tutorial = False
+                elif (
+                    event.type == pygame.MOUSEBUTTONDOWN
+                    and event.button == 1
+                    and tutorial_close_rect.collidepoint(event.pos)
+                ):
+                    show_tutorial = False
+                continue
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     running = False
+                elif event.key == pygame.K_t:
+                    show_tutorial = True
                 elif event.key == pygame.K_n:
                     start_new_game()
                 elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
@@ -454,7 +526,7 @@ def main():
         now = pygame.time.get_ticks()
         if notice and now >= notice_until:
             notice = ""
-        if not paused and step < len(order):
+        if not paused and not show_tutorial and step < len(order):
             elapsed += elapsed_frame
             if elapsed >= ANIMATION_INTERVAL:
                 elapsed -= ANIMATION_INTERVAL
@@ -469,6 +541,17 @@ def main():
         )
         screen.blit(title, (30, 25))
         screen.blit(subtitle, (250, 40))
+        pygame.draw.rect(
+            screen, (32, 51, 67), tutorial_button_rect, border_radius=9
+        )
+        pygame.draw.rect(
+            screen, PANEL_BORDER, tutorial_button_rect, width=1, border_radius=9
+        )
+        tutorial_text = fonts["small"].render("TUTORIAL  [T]", True, TEXT)
+        screen.blit(
+            tutorial_text,
+            tutorial_text.get_rect(center=tutorial_button_rect.center),
+        )
 
         _draw_network(
             screen, partida, map_area, energized, current, selected_vertex,
@@ -479,6 +562,8 @@ def main():
             paused, selected_vertex, selected_line, notice, last_summary,
             button_rect, fonts
         )
+        if show_tutorial:
+            _draw_tutorial(screen, fonts, tutorial_close_rect)
         pygame.display.flip()
 
     pygame.quit()

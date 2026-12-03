@@ -100,7 +100,7 @@ class Partida:
         self.orcamento -= self.custo(u, v)
         self.rede.reparar(u, v)
         self._registrar(
-            f"Reparo {self.rede.no(u).nome}→{self.rede.no(v).nome} "
+            f"Reparo {self.rede.no(u).nome} -> {self.rede.no(v).nome} "
             f"(-{self.custo(u, v)})")
         return True
 

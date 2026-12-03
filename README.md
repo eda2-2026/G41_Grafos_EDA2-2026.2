@@ -15,9 +15,7 @@ O projeto resolve um problema real de operação de redes de infraestrutura: des
 
 ## 🎬 Apresentação em Vídeo
 
-Assista à apresentação completa do projeto no YouTube:
-
-[![Apresentação do Blackout](https://img.shields.io/badge/▶_Assistir_no_YouTube-red?logo=youtube&logoColor=white&style=for-the-badge)](<LINK_DO_VIDEO>)
+O link do vídeo será adicionado após a gravação da apresentação.
 
 ## 💡 Diferenciais Técnicos
 
@@ -25,9 +23,9 @@ O principal destaque do projeto é a ligação direta entre a mecânica do jogo 
 
 - **Grafo manual com lista de adjacência:** vértices e arestas criados e removidos em tempo de execução, conforme as linhas caem ou são religadas;
 - **Busca em Largura (BFS) animada:** a energia se propaga das usinas camada por camada, e a distância em saltos de cada cidade até a fonte é calculada pela própria busca;
-- **Componentes conectados:** as regiões isoladas pela falta de linhas aparecem destacadas na tela, cada uma com uma cor;
+- **Componentes conectados:** identifica as regiões que ficam sem energia após falhas;
 - **Grafo reverso:** permite responder "quais pontos dependem deste?" e medir o impacto da queda de uma subestação;
-- **Interface Pygame:** mapa da rede, HUD de orçamento, cidades atendidas e eventos da tempestade.
+- **Interface Pygame:** mapa interativo, animação da BFS, HUD de orçamento e confiança, cidades atendidas e eventos da tempestade.
 
 Essas abordagens tornam o comportamento dos grafos visível e demonstram na prática os conceitos estudados na disciplina.
 
@@ -47,7 +45,7 @@ Utilizada para seguir uma cadeia de dependências até o fim, identificando todo
 
 ### 🧩 Componentes Conectados
 
-Identifica as "ilhas" da rede depois de uma falha. Cada componente recebe um identificador e uma cor, e as cidades que ficam em um componente sem usina são marcadas como sem energia.
+Identifica as "ilhas" da rede depois de uma falha. Em grafos direcionados, considera a conectividade fraca, ignorando o sentido das arestas para agrupar os nós isolados.
 
 ### 🔁 Grafo Reverso
 
@@ -71,7 +69,7 @@ Certifique-se de que o Python 3.10 ou superior está instalado e disponível no 
 1. Clone o repositório:
 
 ```bash
-git clone <URL_DO_REPOSITORIO>
+git clone https://github.com/eda2-2026/G41_Grafos_EDA2-2026.2.git
 ```
 
 2. Acesse a pasta do projeto:
@@ -83,7 +81,7 @@ cd G41_Grafos_EDA2-2026.2
 3. Instale a dependência:
 
 ```bash
-pip install pygame
+python -m pip install -r requirements.txt
 ```
 
 4. Execute o jogo:
@@ -94,22 +92,47 @@ python main.py
 
 > Se a estrutura do projeto for dividida em mais arquivos ou pastas, o ponto de entrada continua sendo o `main.py`.
 
+## 🧪 Como Executar os Testes
+
+Os testes foram escritos para rodar diretamente com Python, sem instalar um framework de testes:
+
+```bash
+python test_estruturas.py
+python test_grafo.py
+python test_buscas.py
+python test_componentes.py
+python test_rede.py
+python test_partida.py
+```
+
+## 📁 Organização do Projeto
+
+- `estruturas.py`: fila FIFO e pilha LIFO implementadas manualmente;
+- `grafo.py`: grafo direcionado ou não direcionado com lista de adjacência;
+- `buscas.py`: BFS, DFS iterativa, distâncias e reconstrução de caminhos;
+- `componentes.py`: componentes conectados e construção do grafo reverso;
+- `rede.py`: nós, linhas, distribuição de energia e geração do mapa;
+- `partida.py`: regras da partida, tempestades, reparos, orçamento, pontuação e confiança;
+- `main.py`: interface e loop do jogo em Pygame;
+- `test_*.py`: testes da lógica e das estruturas.
+
 ## 🎮 Como Jogar
 
-- Clique em uma linha caída para **reparar**, gastando parte do orçamento;
-- Cidades ligadas a uma usina por algum caminho ficam acesas, e as isoladas ficam apagadas;
-- Selecione uma subestação para ver quem depende dela;
-- A cada tempestade, novas linhas caem e o orçamento é reposto parcialmente;
-- O objetivo é manter o máximo de cidades atendidas pelo maior número de rodadas.
-
-> Os controles podem ser ajustados ao longo do desenvolvimento.
+- Clique em uma linha vermelha caída para tentar **repará-la**; o custo depende dos nós ligados e é descontado do orçamento;
+- A animação da BFS mostra a propagação da energia a partir das usinas;
+- Clique em um nó, como uma subestação, para consultar os nós que dependem dele;
+- Pressione `Enter` para encerrar a rodada: a pontuação, a receita e a confiança são atualizadas, e uma nova tempestade pode derrubar linhas;
+- Pressione `Espaço` para pausar ou continuar a animação da BFS;
+- Pressione `T` ou clique em `TUTORIAL` para abrir o guia rápido; `T` ou `Esc` fecha o guia;
+- Pressione `N` para iniciar uma nova partida e `Esc` para sair;
+- Mantenha o máximo de cidades atendidas pelo maior número de rodadas. A partida termina quando a confiança chega a zero.
 
 ## 🧪 Funcionalidades do Sistema
 
 - Criação e remoção de vértices e arestas do grafo;
 - Propagação de energia por BFS a partir das usinas;
 - Cálculo da distância em saltos até a fonte mais próxima;
-- Identificação e coloração das regiões isoladas (componentes conectados);
+- Identificação das regiões isoladas (componentes conectados);
 - Análise de impacto de uma falha com DFS e grafo reverso;
 - Tempestades que derrubam linhas e orçamento de reparo;
 - Pontuação por cidades atendidas e rodadas sobrevividas;
@@ -117,24 +140,19 @@ python main.py
 
 ## 🌐 Prints do Jogo
 
-### Tela Inicial
+### Partida e Rede Elétrica
 <p align="center">
-    <img src="assets/menu.png" alt="Tela inicial do Blackout" width="600">
-</p>
-
-### Rede em Funcionamento
-<p align="center">
-    <img src="assets/jogo.png" alt="Partida do Blackout com a rede elétrica e o HUD" width="600">
+    <img src="assets/jogo.png" alt="Partida com a rede elétrica, linhas caídas e painel de orçamento" width="800">
 </p>
 
 ### Propagação da Energia (BFS)
 <p align="center">
-    <img src="assets/bfs.png" alt="Energia se propagando camada por camada pela BFS" width="600">
+    <img src="assets/bfs.png" alt="Animação da BFS propagando energia pela rede" width="800">
 </p>
 
-### Regiões Isoladas (Componentes Conectados)
+### Regiões sem Energia
 <p align="center">
-    <img src="assets/ilhas.png" alt="Componentes conectados destacados após uma tempestade" width="600">
+    <img src="assets/ilhas.png" alt="Rede após várias tempestades, com linhas caídas e cidades sem energia" width="800">
 </p>
 
 ## 📝 Política de Commits (Conventional Commits)
