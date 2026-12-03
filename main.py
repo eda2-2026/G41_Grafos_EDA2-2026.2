@@ -3,12 +3,13 @@ import random
 
 import pygame
 
-from rede import CIDADE, SUBESTACAO, USINA, gerar_rede
+from partida import Partida
+from rede import CIDADE, SUBESTACAO, USINA
 
 WIDTH = 1240
 HEIGHT = 800
 FPS = 60
-ANIMATION_INTERVAL = 420
+ANIMATION_INTERVAL = 320
 
 BACKGROUND = (12, 18, 27)
 PANEL = (22, 31, 43)
@@ -20,11 +21,28 @@ ENERGY = (61, 220, 151)
 ENERGY_LINE = (48, 177, 130)
 CURRENT = (255, 202, 87)
 DOWN = (66, 78, 94)
+FAILED = (226, 82, 88)
 TYPE_COLORS = {
     USINA: (249, 159, 58),
     SUBESTACAO: (75, 156, 222),
     CIDADE: (76, 190, 133),
 }
+TYPE_LABELS = {
+    USINA: "Usina",
+    SUBESTACAO: "Subestacao",
+    CIDADE: "Cidade",
+}
+
+
+def _network_positions(network, area):
+    inner = area.inflate(-52, -58)
+    return {
+        vertex: (
+            int(inner.left + network.no(vertex).x * inner.width),
+            int(inner.top + network.no(vertex).y * inner.height),
+        )
+        for vertex in network.grafo.vertices()
+    }
 
 
 def _draw_arrow(surface, start, end, color):
@@ -51,7 +69,43 @@ def _draw_arrow(surface, start, end, color):
     )
 
 
-def _draw_network(surface, network, area, energized, current, fonts):
+def _draw_failed_line(surface, start, end, selected):
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length == 0:
+        return
+    color = CURRENT if selected else FAILED
+    ux, uy = dx / length, dy / length
+    first = (start[0] + ux * 20, start[1] + uy * 20)
+    last = (end[0] - ux * 20, end[1] - uy * 20)
+    visible_length = math.hypot(last[0] - first[0], last[1] - first[1])
+    if visible_length <= 0:
+        return
+    sx = (last[0] - first[0]) / visible_length
+    sy = (last[1] - first[1]) / visible_length
+    for offset in range(0, int(visible_length), 16):
+        stop = min(offset + 9, visible_length)
+        a = (round(first[0] + sx * offset), round(first[1] + sy * offset))
+        b = (round(first[0] + sx * stop), round(first[1] + sy * stop))
+        pygame.draw.line(surface, color, a, b, 3)
+
+    middle = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
+    pygame.draw.line(
+        surface, color, (middle[0] - 6, middle[1] - 6),
+        (middle[0] + 6, middle[1] + 6), 3
+    )
+    pygame.draw.line(
+        surface, color, (middle[0] - 6, middle[1] + 6),
+        (middle[0] + 6, middle[1] - 6), 3
+    )
+
+
+def _draw_network(
+    surface, partida, area, energized, current, selected_vertex,
+    selected_line, fonts
+):
+    network = partida.rede
     pygame.draw.rect(surface, PANEL, area, border_radius=18)
     pygame.draw.rect(surface, PANEL_BORDER, area, width=1, border_radius=18)
 
@@ -60,15 +114,13 @@ def _draw_network(surface, network, area, energized, current, fonts):
         x = inner.left + inner.width * index // 5
         pygame.draw.line(surface, GRID, (x, inner.top), (x, inner.bottom), 1)
 
-    positions = {}
-    for vertex in network.grafo.vertices():
-        node = network.no(vertex)
-        positions[vertex] = (
-            int(inner.left + node.x * inner.width),
-            int(inner.top + node.y * inner.height),
-        )
-
+    positions = _network_positions(network, area)
     for u, v in network.linhas():
+        if (u, v) in network.caidas:
+            _draw_failed_line(
+                surface, positions[u], positions[v], (u, v) == selected_line
+            )
+            continue
         line_color = (
             ENERGY_LINE
             if u in energized and v in energized and network.linha_ativa(u, v)
@@ -84,10 +136,13 @@ def _draw_network(surface, network, area, energized, current, fonts):
         fill = color if is_energized else (54, 63, 76)
 
         if is_energized:
-            pygame.draw.circle(surface, (*color, 45), center, 27)
+            glow = tuple(channel // 3 for channel in color)
+            pygame.draw.circle(surface, glow, center, 26)
             pygame.draw.circle(surface, color, center, 24, width=2)
         if vertex == current:
             pygame.draw.circle(surface, CURRENT, center, 29, width=3)
+        if vertex == selected_vertex:
+            pygame.draw.circle(surface, TEXT, center, 33, width=2)
         pygame.draw.circle(surface, fill, center, 18)
         pygame.draw.circle(surface, (235, 242, 249), center, 18, width=1)
 
@@ -98,107 +153,176 @@ def _draw_network(surface, network, area, energized, current, fonts):
         label_color = TEXT if is_energized else MUTED
         label_surface = fonts["label"].render(label, True, label_color)
         if node.x > 0.78:
-            label_rect = label_surface.get_rect(
-                midright=(center[0] - 27, center[1])
-            )
+            label_rect = label_surface.get_rect(midright=(center[0] - 27, center[1]))
         else:
-            label_rect = label_surface.get_rect(
-                midleft=(center[0] + 27, center[1])
-            )
+            label_rect = label_surface.get_rect(midleft=(center[0] + 27, center[1]))
         surface.blit(label_surface, label_rect)
 
 
-def _draw_panel(surface, area, network, result, energized, current, step, total, paused, fonts):
+def _draw_wrapped(surface, font, text, color, x, y, max_width, max_lines=2):
+    lines = []
+    current_line = ""
+    for word in text.split():
+        candidate = f"{current_line} {word}".strip()
+        if current_line and font.size(candidate)[0] > max_width:
+            lines.append(current_line)
+            current_line = word
+        else:
+            current_line = candidate
+    if current_line:
+        lines.append(current_line)
+
+    for line in lines[:max_lines]:
+        surface.blit(font.render(line, True, color), (x, y))
+        y += font.get_linesize()
+    return y
+
+
+def _draw_game_panel(
+    surface, area, partida, step, total, paused,
+    selected_vertex, selected_line, notice, last_summary, button_rect, fonts
+):
+    network = partida.rede
+    x = area.left + 24
+    right = area.right - 24
+    width = right - x
     pygame.draw.rect(surface, PANEL, area, border_radius=18)
     pygame.draw.rect(surface, PANEL_BORDER, area, width=1, border_radius=18)
 
-    x = area.left + 24
-    y = area.top + 24
-    surface.blit(fonts["section"].render("PROPAGACAO BFS", True, ENERGY), (x, y))
-    y += 42
+    title = "FIM DE JOGO" if partida.fim else f"RODADA {partida.rodada}"
+    title_color = FAILED if partida.fim else ENERGY
+    surface.blit(fonts["section"].render(title, True, title_color), (x, area.top + 20))
 
-    if current is None:
-        status = "Pronto para iniciar" if step == 0 else "Propagacao concluida"
-        detail = "Usinas sao as origens da busca."
-    else:
-        node = network.no(current)
-        status = f"{current} - {node.nome}"
-        detail = f"Distancia da usina: {result.dist[current]} salto(s)"
+    card_y = area.top + 55
+    card_width = (width - 10) // 2
+    for index, (label, value) in enumerate(
+        (("ORCAMENTO", f"{partida.orcamento}"), ("PONTOS", f"{partida.pontos}"))
+    ):
+        card = pygame.Rect(x + index * (card_width + 10), card_y, card_width, 48)
+        pygame.draw.rect(surface, (31, 43, 58), card, border_radius=9)
+        surface.blit(fonts["small"].render(label, True, MUTED), (card.x + 10, card.y + 7))
+        surface.blit(fonts["body"].render(value, True, TEXT), (card.x + 10, card.y + 23))
+
+    y = card_y + 60
+    surface.blit(
+        fonts["small"].render(f"CONFIANCA  {partida.confianca}%", True, MUTED),
+        (x, y),
+    )
+    bar = pygame.Rect(x, y + 22, width, 9)
+    pygame.draw.rect(surface, (39, 52, 68), bar, border_radius=5)
+    if partida.confianca > 0:
+        fill = bar.copy()
+        fill.width = round(bar.width * partida.confianca / 100)
+        trust_color = ENERGY if partida.confianca > 35 else CURRENT
+        if partida.confianca <= 15:
+            trust_color = FAILED
+        pygame.draw.rect(surface, trust_color, fill, border_radius=5)
+
+    y += 43
+    cities_on = len(network.cidades_atendidas())
+    city_text = f"CIDADES COM ENERGIA  {cities_on}/{len(network.cidades())}"
+    surface.blit(fonts["small"].render(city_text, True, TEXT), (x, y))
+    y += 23
+    progress_text = f"Animacao BFS  {step}/{total}"
     if paused and step < total:
-        detail = "Pausado - pressione ESPACO para continuar"
+        progress_text += "  (pausada)"
+    surface.blit(fonts["small"].render(progress_text, True, MUTED), (x, y))
 
-    surface.blit(fonts["body"].render(status, True, TEXT), (x, y))
-    y += 34
-    surface.blit(fonts["small"].render(detail, True, MUTED), (x, y))
-    y += 38
+    separator_y = area.top + 226
+    pygame.draw.line(surface, PANEL_BORDER, (x, separator_y), (right, separator_y), 1)
+    section_y = separator_y + 14
+    surface.blit(fonts["section"].render("ANALISE DA REDE", True, TEXT), (x, section_y))
+    content_y = section_y + 29
+    if selected_line in network.caidas:
+        u, v = selected_line
+        line_label = f"{network.no(u).nome} -> {network.no(v).nome}"
+        _draw_wrapped(surface, fonts["small"], line_label, CURRENT, x, content_y, width)
+        content_y += fonts["small"].get_linesize()
+        line_cost = partida.custo(u, v)
+        detail = f"Reparo: {line_cost} | Orcamento: {partida.orcamento}"
+        _draw_wrapped(surface, fonts["small"], detail, MUTED, x, content_y, width)
+    elif selected_vertex in network.grafo:
+        node = network.no(selected_vertex)
+        name = f"{TYPE_LABELS.get(node.tipo, 'No')}: {node.nome}"
+        _draw_wrapped(surface, fonts["small"], name, CURRENT, x, content_y, width)
+        dependents = [network.no(v).nome for v in network.dependentes(selected_vertex)]
+        dependent_text = (
+            "Dependentes: " + ", ".join(dependents)
+            if dependents else "Sem dependentes ligados."
+        )
+        _draw_wrapped(
+            surface, fonts["small"], dependent_text, MUTED, x,
+            content_y + fonts["small"].get_linesize(), width
+        )
+    else:
+        _draw_wrapped(
+            surface, fonts["small"],
+            "Clique numa subestacao para ver seus dependentes.",
+            MUTED, x, content_y, width
+        )
 
-    progress_width = area.width - 48
-    pygame.draw.rect(
-        surface, (39, 52, 68), (x, y, progress_width, 10), border_radius=5
+    notice_y = area.top + 327
+    if notice:
+        _draw_wrapped(surface, fonts["small"], notice, CURRENT, x, notice_y, width)
+    elif last_summary:
+        _draw_wrapped(surface, fonts["small"], last_summary, MUTED, x, notice_y, width)
+
+    log_y = area.top + 370
+    pygame.draw.line(surface, PANEL_BORDER, (x, log_y), (right, log_y), 1)
+    log_y += 10
+    for entry in partida.log[-2:]:
+        log_y = _draw_wrapped(
+            surface, fonts["tiny"], entry, MUTED, x, log_y, width, max_lines=1
+        ) + 2
+
+    button_color = (43, 130, 102) if not partida.fim else (160, 62, 69)
+    pygame.draw.rect(surface, button_color, button_rect, border_radius=10)
+    pygame.draw.rect(surface, (91, 190, 151), button_rect, width=1, border_radius=10)
+    button_text = "NOVA PARTIDA" if partida.fim else "ENCERRAR RODADA"
+    text = fonts["body"].render(button_text, True, TEXT)
+    surface.blit(text, text.get_rect(center=button_rect.center))
+
+    controls_y = button_rect.bottom + 12
+    controls = (
+        "Clique numa linha vermelha para reparar",
+        "ENTER  Encerrar rodada",
+        "ESPACO  Pausar / continuar BFS",
+        "N  Nova partida     ESC  Sair",
     )
-    progress = 1.0 if total == 0 else step / total
-    pygame.draw.rect(
-        surface,
-        ENERGY,
-        (x, y, int(progress_width * progress), 10),
-        border_radius=5,
-    )
-    y += 30
-
-    cities_on = sum(1 for city in network.cidades() if city in energized)
-    metrics = [
-        ("Nos energizados", f"{len(energized)} / {len(network.grafo)}"),
-        ("Cidades atendidas", f"{cities_on} / {len(network.cidades())}"),
-        ("Saltos exibidos", f"{step} / {total}"),
-    ]
-    for label, value in metrics:
-        surface.blit(fonts["small"].render(label, True, MUTED), (x, y))
-        value_surface = fonts["body"].render(value, True, TEXT)
-        surface.blit(value_surface, value_surface.get_rect(topright=(area.right - 24, y - 3)))
-        y += 31
-
-    y += 12
-    pygame.draw.line(surface, PANEL_BORDER, (x, y), (area.right - 24, y), 1)
-    y += 18
-    surface.blit(fonts["section"].render("LEGENDA", True, TEXT), (x, y))
-    y += 33
-    legend = [
-        (USINA, "Usina"),
-        (SUBESTACAO, "Subestacao"),
-        (CIDADE, "Cidade"),
-    ]
-    for kind, label in legend:
-        pygame.draw.circle(surface, TYPE_COLORS[kind], (x + 7, y + 8), 7)
-        surface.blit(fonts["small"].render(label, True, MUTED), (x + 22, y))
-        y += 27
-
-    y += 8
-    pygame.draw.line(surface, PANEL_BORDER, (x, y), (area.right - 24, y), 1)
-    y += 18
-    surface.blit(fonts["section"].render("CONTROLES", True, TEXT), (x, y))
-    y += 31
-    for label in ("ESPACO  Pausar / continuar", "R  Reiniciar animacao", "N  Nova rede", "ESC  Sair"):
-        surface.blit(fonts["small"].render(label, True, MUTED), (x, y))
-        y += 25
+    for line in controls:
+        surface.blit(fonts["tiny"].render(line, True, MUTED), (x, controls_y))
+        controls_y += 19
 
 
-def _estado_bfs(network):
-    result = network.energia()
-    sources = set(network.usinas())
-    order = [vertex for vertex in result.ordem if vertex not in sources]
-    return result, sources, order
+def _point_segment_distance(point, start, end):
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    length_squared = dx * dx + dy * dy
+    if length_squared == 0:
+        return math.hypot(point[0] - start[0], point[1] - start[1])
+    projection = (
+        (point[0] - start[0]) * dx + (point[1] - start[1]) * dy
+    ) / length_squared
+    projection = max(0, min(1, projection))
+    closest = (start[0] + projection * dx, start[1] + projection * dy)
+    return math.hypot(point[0] - closest[0], point[1] - closest[1])
 
 
-def _nova_animacao(rng):
-    network = gerar_rede(rng)
-    result, sources, order = _estado_bfs(network)
-    return network, result, sources, order
+def _animation_state(partida):
+    result = partida.rede.energia()
+    energized = set(partida.rede.usinas())
+    order = [vertex for vertex in result.ordem if vertex not in energized]
+    return energized, order
+
+
+def _new_game(rng):
+    return Partida(semente=rng.randrange(0, 2**32))
 
 
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("Blackout - Propagacao de Energia")
+    pygame.display.set_caption("Blackout - Rede Eletrica em Crise")
     clock = pygame.time.Clock()
     fonts = {
         "title": pygame.font.Font(None, 42),
@@ -206,18 +330,108 @@ def main():
         "body": pygame.font.Font(None, 23),
         "label": pygame.font.Font(None, 19),
         "small": pygame.font.Font(None, 18),
+        "tiny": pygame.font.Font(None, 16),
     }
 
     rng = random.Random()
-    network, result, energized, order = _nova_animacao(rng)
+    partida = _new_game(rng)
+    energized, order = _animation_state(partida)
     step = 0
     current = None
     elapsed = 0
     paused = False
+    selected_vertex = None
+    selected_line = None
+    notice = ""
+    notice_until = 0
+    last_summary = ""
     running = True
 
     map_area = pygame.Rect(28, 112, 840, 650)
     panel_area = pygame.Rect(888, 112, 324, 650)
+    button_rect = pygame.Rect(panel_area.left + 24, panel_area.top + 436, panel_area.width - 48, 44)
+
+    def reset_animation():
+        nonlocal energized, order, step, current, elapsed, paused
+        energized, order = _animation_state(partida)
+        step, current, elapsed, paused = 0, None, 0, False
+
+    def start_new_game():
+        nonlocal partida, selected_vertex, selected_line, notice, last_summary
+        partida = _new_game(rng)
+        selected_vertex = None
+        selected_line = None
+        notice = "Nova rede: repare as linhas caidas antes de encerrar a rodada."
+        last_summary = ""
+        reset_animation()
+
+    def finish_round():
+        nonlocal notice, notice_until, last_summary, selected_line
+        summary = partida.encerrar_rodada()
+        if summary is None:
+            return
+        last_summary = (
+            f"Rodada {summary.rodada}: +{summary.pontos} pontos, "
+            f"+{summary.receita} moedas."
+        )
+        if summary.fim:
+            notice = "A confianca chegou a zero. Fim de jogo."
+        else:
+            notice = f"A tempestade derrubou {len(partida.ultima_tempestade)} linha(s)."
+        notice_until = pygame.time.get_ticks() + 4500
+        selected_line = None
+        reset_animation()
+
+    def repair_line(line):
+        nonlocal selected_vertex, selected_line, notice, notice_until
+        u, v = line
+        selected_vertex = None
+        selected_line = line
+        cost = partida.custo(u, v)
+        if partida.reparar(u, v):
+            notice = f"Linha reparada: -{cost} moedas."
+            selected_line = None
+            reset_animation()
+        else:
+            notice = f"Orcamento insuficiente: o reparo custa {cost} moedas."
+        notice_until = pygame.time.get_ticks() + 3500
+
+    def handle_click(position):
+        nonlocal selected_vertex, selected_line, notice, notice_until
+        if button_rect.collidepoint(position):
+            if partida.fim:
+                start_new_game()
+            else:
+                finish_round()
+            return
+        if not map_area.collidepoint(position) or partida.fim:
+            return
+
+        positions = _network_positions(partida.rede, map_area)
+        nearest_failed = None
+        nearest_distance = 12
+        for u, v in partida.rede.linhas_caidas():
+            distance = _point_segment_distance(position, positions[u], positions[v])
+            if distance < nearest_distance:
+                nearest_failed = (u, v)
+                nearest_distance = distance
+        if nearest_failed is not None:
+            repair_line(nearest_failed)
+            return
+
+        nearest_vertex = None
+        nearest_distance = 22
+        for vertex, center in positions.items():
+            distance = math.hypot(position[0] - center[0], position[1] - center[1])
+            if distance < nearest_distance:
+                nearest_vertex = vertex
+                nearest_distance = distance
+        if nearest_vertex is not None:
+            selected_vertex = nearest_vertex
+            selected_line = None
+            node_name = partida.rede.no(nearest_vertex).nome
+            notice = f"Selecionado: {node_name}."
+            notice_until = pygame.time.get_ticks() + 2500
 
     while running:
         elapsed_frame = clock.tick(FPS)
@@ -227,15 +441,19 @@ def main():
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     running = False
+                elif event.key == pygame.K_n:
+                    start_new_game()
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    if not partida.fim:
+                        finish_round()
                 elif event.key == pygame.K_SPACE and step < len(order):
                     paused = not paused
-                elif event.key == pygame.K_r:
-                    result, energized, order = _estado_bfs(network)
-                    step, current, elapsed, paused = 0, None, 0, False
-                elif event.key == pygame.K_n:
-                    network, result, energized, order = _nova_animacao(rng)
-                    step, current, elapsed, paused = 0, None, 0, False
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                handle_click(event.pos)
 
+        now = pygame.time.get_ticks()
+        if notice and now >= notice_until:
+            notice = ""
         if not paused and step < len(order):
             elapsed += elapsed_frame
             if elapsed >= ANIMATION_INTERVAL:
@@ -247,23 +465,19 @@ def main():
         screen.fill(BACKGROUND)
         title = fonts["title"].render("BLACKOUT", True, TEXT)
         subtitle = fonts["small"].render(
-            "A energia se propaga pela rede, camada por camada", True, MUTED
+            "Repare as linhas caidas e mantenha as cidades com energia", True, MUTED
         )
         screen.blit(title, (30, 25))
         screen.blit(subtitle, (250, 40))
 
-        _draw_network(screen, network, map_area, energized, current, fonts)
-        _draw_panel(
-            screen,
-            panel_area,
-            network,
-            result,
-            energized,
-            current,
-            step,
-            len(order),
-            paused,
-            fonts,
+        _draw_network(
+            screen, partida, map_area, energized, current, selected_vertex,
+            selected_line, fonts
+        )
+        _draw_game_panel(
+            screen, panel_area, partida, step, len(order),
+            paused, selected_vertex, selected_line, notice, last_summary,
+            button_rect, fonts
         )
         pygame.display.flip()
 
