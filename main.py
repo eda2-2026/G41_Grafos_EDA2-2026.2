@@ -57,14 +57,24 @@ def _draw_arrow(surface, start, end, color):
     line_start = (round(start[0] + ux * 22), round(start[1] + uy * 22))
     tip = (round(end[0] - ux * 24), round(end[1] - uy * 24))
     base = (round(tip[0] - ux * 10), round(tip[1] - uy * 10))
-    pygame.draw.line(surface, color, line_start, base, 3)
+    pygame.draw.line(surface, PANEL_BORDER, line_start, base, 5)
+    pygame.draw.line(surface, color, line_start, base, 2)
+    pygame.draw.polygon(
+        surface,
+        PANEL_BORDER,
+        [
+            tip,
+            (round(base[0] + px * 6), round(base[1] + py * 6)),
+            (round(base[0] - px * 6), round(base[1] - py * 6)),
+        ],
+    )
     pygame.draw.polygon(
         surface,
         color,
         [
             tip,
-            (round(base[0] + px * 5), round(base[1] + py * 5)),
-            (round(base[0] - px * 5), round(base[1] - py * 5)),
+            (round(base[0] + px * 4), round(base[1] + py * 4)),
+            (round(base[0] - px * 4), round(base[1] - py * 4)),
         ],
     )
 
@@ -84,21 +94,119 @@ def _draw_failed_line(surface, start, end, selected):
         return
     sx = (last[0] - first[0]) / visible_length
     sy = (last[1] - first[1]) / visible_length
+    middle_offset = visible_length / 2
     for offset in range(0, int(visible_length), 16):
         stop = min(offset + 9, visible_length)
+        if offset <= middle_offset + 12 and stop >= middle_offset - 12:
+            continue
         a = (round(first[0] + sx * offset), round(first[1] + sy * offset))
         b = (round(first[0] + sx * stop), round(first[1] + sy * stop))
-        pygame.draw.line(surface, color, a, b, 3)
+        pygame.draw.line(surface, PANEL_BORDER, a, b, 5)
+        pygame.draw.line(surface, color, a, b, 2)
 
     middle = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
+    pygame.draw.circle(surface, PANEL, middle, 9)
+    pygame.draw.circle(surface, color, middle, 8, width=2)
     pygame.draw.line(
-        surface, color, (middle[0] - 6, middle[1] - 6),
-        (middle[0] + 6, middle[1] + 6), 3
+        surface, color, (middle[0] - 4, middle[1] - 4),
+        (middle[0] + 4, middle[1] + 4), 2
     )
     pygame.draw.line(
-        surface, color, (middle[0] - 6, middle[1] + 6),
-        (middle[0] + 6, middle[1] - 6), 3
+        surface, color, (middle[0] - 4, middle[1] + 4),
+        (middle[0] + 4, middle[1] - 4), 2
     )
+
+
+def _visible_line_segment(start, end):
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length <= 40:
+        return None
+    ux, uy = dx / length, dy / length
+    return (
+        (round(start[0] + ux * 20), round(start[1] + uy * 20)),
+        (round(end[0] - ux * 20), round(end[1] - uy * 20)),
+    )
+
+
+def _place_label(
+    label_surface, candidates, bounds, node_bounds, occupied, line_segments
+):
+    best_rect = None
+    best_score = None
+    for anchor, point in candidates:
+        label_rect = label_surface.get_rect(**{anchor: point})
+        label_box = label_rect.inflate(12, 8)
+        label_box.clamp_ip(bounds)
+        label_rect.topleft = (label_box.x + 6, label_box.y + 4)
+        line_check_box = label_box.inflate(6, 6)
+        score = (
+            sum(label_box.colliderect(other.inflate(4, 4)) for other in occupied),
+            sum(label_box.colliderect(other) for other in node_bounds),
+            sum(
+                bool(line_check_box.clipline(start, end))
+                for start, end in line_segments
+            ),
+        )
+        if best_score is None or score < best_score:
+            best_rect = label_rect
+            best_score = score
+            if score == (0, 0, 0):
+                break
+    return best_rect
+
+
+def _draw_legend(surface, area, font):
+    strip = pygame.Rect(
+        area.left + 18, area.bottom - 36, area.width - 36, 30
+    )
+    pygame.draw.rect(surface, (19, 28, 40), strip, border_radius=7)
+    pygame.draw.rect(surface, PANEL_BORDER, strip, width=1, border_radius=7)
+    x = strip.left + 12
+    center_y = strip.centery
+
+    title = font.render("LEGENDA", True, TEXT)
+    surface.blit(title, (x, title.get_rect(midleft=(x, center_y)).top))
+    x += title.get_width() + 16
+
+    for kind, label in (
+        (USINA, "Usina"),
+        (SUBESTACAO, "Subestacao"),
+        (CIDADE, "Cidade"),
+    ):
+        color = TYPE_COLORS[kind]
+        if kind == SUBESTACAO:
+            icon = pygame.Rect(x, center_y - 6, 12, 12)
+            pygame.draw.rect(surface, color, icon, border_radius=3)
+        elif kind == USINA:
+            points = [
+                (x + 6, center_y - 7), (x + 12, center_y - 4),
+                (x + 12, center_y + 4), (x + 6, center_y + 7),
+                (x, center_y + 4), (x, center_y - 4),
+            ]
+            pygame.draw.polygon(surface, color, points)
+        else:
+            pygame.draw.circle(surface, color, (x + 6, center_y), 6)
+        x += 18
+        text = font.render(label, True, MUTED)
+        surface.blit(text, (x, text.get_rect(midleft=(x, center_y)).top))
+        x += text.get_width() + 12
+
+    for color, label, dashed in (
+        (ENERGY_LINE, "Com fluxo", False),
+        (DOWN, "Sem fluxo", False),
+        (FAILED, "Caida", True),
+    ):
+        if dashed:
+            pygame.draw.line(surface, color, (x, center_y), (x + 7, center_y), 2)
+            pygame.draw.line(surface, color, (x + 11, center_y), (x + 18, center_y), 2)
+        else:
+            pygame.draw.line(surface, color, (x, center_y), (x + 18, center_y), 3)
+        x += 24
+        text = font.render(label, True, MUTED)
+        surface.blit(text, (x, text.get_rect(midleft=(x, center_y)).top))
+        x += text.get_width() + 12
 
 
 def _draw_network(
@@ -115,7 +223,11 @@ def _draw_network(
         pygame.draw.line(surface, GRID, (x, inner.top), (x, inner.bottom), 1)
 
     positions = _network_positions(network, area)
+    line_segments = []
     for u, v in network.linhas():
+        segment = _visible_line_segment(positions[u], positions[v])
+        if segment is not None:
+            line_segments.append(segment)
         if (u, v) in network.caidas:
             _draw_failed_line(
                 surface, positions[u], positions[v], (u, v) == selected_line
@@ -143,28 +255,121 @@ def _draw_network(
             pygame.draw.circle(surface, CURRENT, center, 29, width=3)
         if vertex == selected_vertex:
             pygame.draw.circle(surface, TEXT, center, 33, width=2)
-        pygame.draw.circle(surface, fill, center, 18)
-        pygame.draw.circle(surface, (235, 242, 249), center, 18, width=1)
+        if node.tipo == SUBESTACAO:
+            node_shape = pygame.Rect(center[0] - 18, center[1] - 18, 36, 36)
+            pygame.draw.rect(surface, fill, node_shape, border_radius=8)
+            pygame.draw.rect(
+                surface, (235, 242, 249), node_shape, width=1, border_radius=8
+            )
+        elif node.tipo == USINA:
+            points = [
+                (center[0], center[1] - 18),
+                (center[0] + 16, center[1] - 9),
+                (center[0] + 16, center[1] + 9),
+                (center[0], center[1] + 18),
+                (center[0] - 16, center[1] + 9),
+                (center[0] - 16, center[1] - 9),
+            ]
+            pygame.draw.polygon(surface, fill, points)
+            pygame.draw.polygon(surface, (235, 242, 249), points, width=1)
+        else:
+            pygame.draw.circle(surface, fill, center, 18)
+            pygame.draw.circle(surface, (235, 242, 249), center, 18, width=1)
 
         id_text = fonts["small"].render(vertex, True, TEXT)
         surface.blit(id_text, id_text.get_rect(center=center))
 
+    vertices = network.grafo.vertices()
+    bounds = pygame.Rect(
+        area.left + 10, area.top + 10, area.width - 20, area.height - 46
+    )
+    node_bounds = [
+        pygame.Rect(positions[vertex][0] - 25, positions[vertex][1] - 25, 50, 50)
+        for vertex in vertices
+    ]
+    occupied = []
+    for vertex in vertices:
+        node = network.no(vertex)
+        center = positions[vertex]
+        is_energized = vertex in energized
         label = f"{node.nome}  {node.populacao}k" if node.tipo == CIDADE else node.nome
         label_color = TEXT if is_energized else (205, 215, 227)
         label_surface = fonts["label"].render(label, True, label_color)
         if node.tipo == CIDADE:
-            label_rect = label_surface.get_rect(
-                midbottom=(center[0], center[1] - 38)
-            )
+            candidates = [
+                ("midbottom", (center[0], center[1] - 38)),
+                ("midtop", (center[0], center[1] + 38)),
+                ("midright", (center[0] - 28, center[1])),
+                ("midleft", (center[0] + 28, center[1])),
+            ]
         elif node.x > 0.78:
-            label_rect = label_surface.get_rect(midright=(center[0] - 27, center[1]))
+            candidates = [
+                ("midright", (center[0] - 27, center[1])),
+                ("midleft", (center[0] + 27, center[1])),
+                ("midbottom", (center[0], center[1] - 27)),
+                ("midtop", (center[0], center[1] + 27)),
+            ]
         else:
-            label_rect = label_surface.get_rect(midleft=(center[0] + 27, center[1]))
+            candidates = [
+                ("midleft", (center[0] + 27, center[1])),
+                ("midright", (center[0] - 27, center[1])),
+                ("midbottom", (center[0], center[1] - 27)),
+                ("midtop", (center[0], center[1] + 27)),
+            ]
+        if node.tipo == CIDADE:
+            for distance in range(54, 151, 16):
+                candidates.extend(
+                    [
+                        ("midbottom", (center[0], center[1] - distance)),
+                        ("midtop", (center[0], center[1] + distance)),
+                    ]
+                )
+            for distance in range(48, 113, 16):
+                candidates.extend(
+                    [
+                        ("midright", (center[0] - distance, center[1])),
+                        ("midleft", (center[0] + distance, center[1])),
+                    ]
+                )
+        else:
+            for distance in range(43, 124, 16):
+                if node.x > 0.78:
+                    candidates.extend(
+                        [
+                            ("midright", (center[0] - distance, center[1])),
+                            ("midleft", (center[0] + distance, center[1])),
+                        ]
+                    )
+                else:
+                    candidates.extend(
+                        [
+                            ("midleft", (center[0] + distance, center[1])),
+                            ("midright", (center[0] - distance, center[1])),
+                        ]
+                    )
+                candidates.extend(
+                    [
+                        ("midbottom", (center[0], center[1] - distance)),
+                        ("midtop", (center[0], center[1] + distance)),
+                    ]
+                )
+        other_nodes = [
+            node_bounds[index]
+            for index, other in enumerate(vertices)
+            if other != vertex
+        ]
+        label_rect = _place_label(
+            label_surface, candidates, bounds, other_nodes, occupied, line_segments
+        )
+        assert label_rect is not None
         background = (27, 38, 51) if is_energized else (20, 29, 41)
         label_box = label_rect.inflate(12, 8)
         pygame.draw.rect(surface, background, label_box, border_radius=6)
         pygame.draw.rect(surface, PANEL_BORDER, label_box, width=1, border_radius=6)
         surface.blit(label_surface, label_rect)
+        occupied.append(label_box)
+
+    _draw_legend(surface, area, fonts["tiny"])
 
 
 def _draw_wrapped(surface, font, text, color, x, y, max_width, max_lines=2):
@@ -235,6 +440,10 @@ def _draw_game_panel(
     if paused and step < total:
         progress_text += "  (pausada)"
     surface.blit(fonts["small"].render(progress_text, True, MUTED), (x, y))
+    y += 23
+    isolated_regions = len(network.regioes_apagadas())
+    regions_text = f"REGIOES ISOLADAS  {isolated_regions}"
+    surface.blit(fonts["small"].render(regions_text, True, MUTED), (x, y))
 
     separator_y = area.top + 226
     pygame.draw.line(surface, PANEL_BORDER, (x, separator_y), (right, separator_y), 1)
