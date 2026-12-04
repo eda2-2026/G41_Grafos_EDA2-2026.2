@@ -15,7 +15,7 @@ O projeto resolve um problema real de operação de redes de infraestrutura: des
 
 ## 🎬 Apresentação em Vídeo
 
-O link do vídeo será adicionado após a gravação da apresentação.
+[Assista à apresentação final no YouTube](https://youtu.be/X5ddKK9B_Hg).
 
 ## 💡 Diferenciais Técnicos
 
